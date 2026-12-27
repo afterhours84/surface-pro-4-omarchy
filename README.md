@@ -1,6 +1,6 @@
 # Surface Pro 4 on Omarchy Linux
 
-Fix a charger icon stuck on **charging** after unplugging, rotate the display and touch input together when the Type Cover comes off, and restore landscape when it goes back on.
+Restore the **stereo microphone after suspend**, fix a charger icon stuck on **charging** after unplugging, and rotate the display and touch input together when the Type Cover comes off.
 
 This is a collection of independent fixes and setup notes for the **Microsoft Surface Pro 4** running **Omarchy, Arch Linux and Hyprland**. Start with the symptom that matches your machine. The charger fix works independently of the tablet service.
 
@@ -8,6 +8,7 @@ This is a collection of independent fixes and setup notes for the **Microsoft Su
 
 | Symptom | First step |
 | --- | --- |
+| Built-in microphone has loud static on the left after sleep | [Check the Realtek ALC298 before and after suspend](microphone/README.md#check-the-hardware-first) |
 | Battery icon says charging with the cable out | [Compare Linux and UPower, then install the ADP1 event rule](power/README.md) |
 | Detaching the keyboard leaves the screen in landscape | [Set up Type Cover detection and autorotation](tablet/README.md) |
 | Screen rotates but taps land in the wrong place | [Rotate the internal panel and IPTS devices together](tablet/README.md) |
@@ -36,6 +37,7 @@ One Surface Pro 4 running Omarchy 4.6.3, Hyprland 0.57.2 with Lua and UWSM, Linu
 
 | Feature | Evidence and limits |
 | --- | --- |
+| Stereo microphone | On one Surface Pro 4, left-channel static returned after s2idle. Restoring the ALC298 setting brought back both channels. After the automatic repair, quiet levels measured −74.42 and −74.72 dBFS. [Measurements and hardware limits](microphone/README.md#evidence) · [Driver report](microphone/DRIVER-REPORT.md) |
 | Charger status | Reproduced stale AC status. Observed battery-only events, then verified the refreshed adapter reading while connected and after a real unplug. |
 | Tablet mode | Tested physical rotation and return to typing. Automated tests cover orientation filtering, touch and stylus transforms, external displays and cover state changes. Physical pen pressure and all cover variants remain unverified. |
 | Touch and cameras | Basic touch worked. Both visible-light cameras produced 720p frames. Infrared, call quality and 1080p are outside the verified results. |
@@ -46,6 +48,8 @@ The instructions are scoped to that setup. Check device names, versions and swit
 ## Tests and contributions
 
 On a matching desktop with the [tablet dependencies](tablet/README.md#install) and recent systemd tools, run `./tests/check`. It validates shell syntax, udev rules, service files, simulated state transitions and the read-only hardware check. It does not install anything.
+
+To run just the simulated microphone tests, use `python3 -B -m unittest discover -s microphone -v` with Python 3.11 or newer. They require no microphone access or administrator privileges.
 
 After running `./tablet/build-keyboard`, use `python tests/install-sandbox.py` from the repository root. It installs to a temporary home, checks all four desktop launchers and verifies that a second install refuses to overwrite the first. It records systemd commands without starting a second controller.
 

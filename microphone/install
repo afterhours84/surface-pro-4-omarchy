@@ -1,0 +1,59 @@
+#!/usr/bin/bash
+# Install only the two reviewed files. No hooks run from the user's directory.
+set -euo pipefail
+export PATH=/usr/bin:/usr/sbin
+umask 022
+base=$(dirname -- "$(realpath -- "$0")")
+unit=sp4-mic-resume.service
+service=/etc/systemd/system/$unit
+helper=/usr/local/libexec/sp4-mic
+link=/etc/systemd/system/suspend.target.wants/$unit
+
+die() {
+  printf '%s\n' "$*" >&2
+  exit 1
+}
+
+[[ $EUID == 0 ]] || die 'Run this installer as root.'
+[[ $# == 1 ]] || die 'Usage: ./install install|uninstall'
+case "$1" in
+  install)
+    for file in "$helper" "$service" "$link"; do
+      [[ ! -e $file && ! -L $file ]] || die "Already present, refusing to replace $file"
+    done
+    [[ $(systemctl show -p LoadState --value "$unit") == not-found ]] ||
+      die "A service named $unit already exists."
+    [[ -f $base/sp4_mic.py && -f $base/$unit ]] || die 'Incomplete package.'
+    /usr/bin/python3 -I -S "$base/sp4_mic.py" status
+    systemd-analyze verify "$base/$unit"
+    rollback() {
+      trap - EXIT
+      set +e
+      if [[ -L $link && $(readlink -f "$link") == "$service" ]]; then unlink "$link"; fi
+      if [[ -f $service ]]; then unlink "$service"; fi
+      if [[ -f $helper ]]; then unlink "$helper"; fi
+      systemctl daemon-reload
+    }
+    trap rollback EXIT
+    /usr/bin/install -D -o root -g root -m 0755 "$base/sp4_mic.py" "$helper"
+    /usr/bin/install -D -o root -g root -m 0644 "$base/$unit" "$service"
+    systemctl daemon-reload
+    systemctl start "$unit"
+    systemctl enable "$unit"
+    systemctl is-enabled --quiet "$unit"
+    trap - EXIT
+    echo 'Enabled the Surface Pro 4 microphone check after suspend.'
+    ;;
+  uninstall)
+    [[ ! -L $service && ! -L $helper ]] &&
+      cmp -s "$base/$unit" "$service" && cmp -s "$base/sp4_mic.py" "$helper" ||
+      die 'The installed files differ or are missing. Inspect them before removal.'
+    [[ ! -L $link || $(readlink -f "$link") == "$service" ]] || die 'Unexpected service link.'
+    systemctl disable --now "$unit"
+    unlink "$service"
+    unlink "$helper"
+    systemctl daemon-reload
+    echo 'Uninstalled. The current codec state is unchanged.'
+    ;;
+  *) die 'Usage: ./install install|uninstall' ;;
+esac

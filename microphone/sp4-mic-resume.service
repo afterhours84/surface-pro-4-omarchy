@@ -1,0 +1,27 @@
+[Unit]
+Description=Restore Surface Pro 4 ALC298 microphone state after suspend
+DefaultDependencies=no
+After=systemd-suspend.service
+Before=suspend.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I -S /usr/local/libexec/sp4-mic restore
+TimeoutStartSec=5s
+CapabilityBoundingSet=CAP_SYS_RAWIO
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+DevicePolicy=closed
+DeviceAllow=char-alsa rw
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+UMask=0077
+
+[Install]
+WantedBy=suspend.target
