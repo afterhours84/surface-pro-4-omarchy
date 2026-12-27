@@ -1,0 +1,18 @@
+#!/usr/bin/bash
+set -euo pipefail
+export PATH=/usr/bin
+src=$(dirname "$(realpath "$0")")/72-surface-type-cover-switch.rules
+target=/etc/udev/rules.d/72-surface-type-cover-switch.rules
+[[ $(cat /sys/class/dmi/id/product_name) == "Surface Pro 4" ]]
+[[ $EUID == 0 ]] || { echo 'Run this helper with sudo.' >&2; exit 1; }
+[[ ! -L $target ]] && { [[ ! -e $target ]] || cmp "$src" "$target"; } || exit 1
+udevadm verify "$src"
+install -m644 -o root -g root "$src" "$target"
+udevadm control --reload
+for ev in /sys/class/input/event*; do
+  if [[ $(cat "$ev/device/name") == "Microsoft Surface Type Cover Tablet Mode Switch" && $(cat "$ev/device/capabilities/sw") == 2 &&
+        $(cat "$ev/device/capabilities/key") == 0 && $(cat "$ev/device/id/vendor") == 045e &&
+        $(cat "$ev/device/id/product") == 09c0 ]]; then
+    udevadm trigger --action=change --settle "$ev"
+  fi
+done

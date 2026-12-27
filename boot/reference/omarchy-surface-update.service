@@ -1,0 +1,11 @@
+[Unit]
+Description=Update the signed Linux Surface kernel and touchscreen daemon
+Wants=network-online.target
+After=network-online.target
+RequiresMountsFor=/boot
+ConditionACPower=true
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemd-inhibit --what=sleep:shutdown --mode=block --who=Omarchy-Surface "--why=Updating Surface boot files" /usr/local/sbin/omarchy-surface-update
+TimeoutStartSec=infinity

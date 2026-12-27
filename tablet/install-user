@@ -1,0 +1,33 @@
+#!/usr/bin/bash
+# Install into the current Hyprland user's home. Never change the system boot path.
+set -euo pipefail
+cd "$(dirname "$(realpath "$0")")"
+fail() { printf '%s\n' "$*" >&2; exit 1; }
+(( EUID != 0 )) || fail 'Run this from your Hyprland desktop as your regular user.'
+[[ $(cat /sys/class/dmi/id/product_name) == "Surface Pro 4" ]] || fail "Expected Surface Pro 4."
+[[ -n ${HYPRLAND_INSTANCE_SIGNATURE:-} ]] || fail 'Hyprland is not running in this session.'
+hyprctl -j monitors | jq -e 'any(.[]; .name=="eDP-1")' >/dev/null || fail 'Expected internal panel eDP-1.'
+grep -shx accel_3d /sys/bus/iio/devices/iio:device*/name >/dev/null || fail 'Missing accel_3d sensor.'
+[[ -x wvkbd/wvkbd-deskintl ]] || fail 'Build the keyboard with ./tablet/build-keyboard first.'
+for command in desktop-file-validate update-desktop-database; do
+  command -v "$command" >/dev/null || fail "Please install desktop-file-utils."
+done
+/usr/bin/python test_state.py
+dest=$HOME/.local/lib/surface-tablet
+bin=$HOME/.local/bin/surface-tablet
+unit=$HOME/.config/systemd/user/surface-tablet.service
+for path in "$dest" "$bin" "$unit" "$HOME"/.local/share/applications/surface-tablet-{tablet,landscape,keyboard,auto}.desktop; do
+  if [[ -e $path || -L $path ]]; then
+    fail "Existing installation or file at $path. Back it up and review before continuing."
+  fi
+done
+install -d "$dest" "$(dirname "$bin")" "$(dirname "$unit")"
+install -m755 surface-tablet wvkbd/wvkbd-deskintl "$dest/"
+ln -s "$dest/surface-tablet" "$bin"
+systemd-analyze --user verify "$PWD/surface-tablet.service"
+install -m644 surface-tablet.service "$unit"
+./launchers
+systemctl --user daemon-reload
+systemctl --user enable --now surface-tablet.service
+systemctl --user is-active --quiet surface-tablet.service || fail 'Check journalctl --user -u surface-tablet'
+echo 'Installed. Run ~/.local/bin/surface-tablet status and check the cover state.'

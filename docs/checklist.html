@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Surface Pro 4 • Omarchy checklist</title>
+<style>
+:root{color-scheme:light;--ink:#172d32;--mid:#465f62;--line:#d8e1dd;--green:#096853;--teal:#a6f3d6;--paper:#fcfdf9}
+*{box-sizing:border-box}body{background:var(--paper);color:var(--ink);margin:0;font:16px/1.5 system-ui,sans-serif}main,header>div{max-width:1040px;margin:auto;padding:26px 4%}header{color:white;background:#103638}header>div{padding-top:32px;padding-bottom:32px}h1{font-size:clamp(34px,5vw,54px);line-height:1.08;letter-spacing:-.04em;margin:.25em 0}h2{font-size:23px;line-height:1.25;letter-spacing:-.02em;margin:0 0 12px}p{margin:.5em 0}header p{color:#cce4df}small,.kicker{font:700 12px/1.45 ui-monospace,monospace;text-transform:uppercase;letter-spacing:.09em}.kicker{color:var(--teal)}.summary{border-left:4px solid #e4a342;padding:3px 0 3px 17px;margin-bottom:20px}strong{font-weight:680}nav{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}button,select{font:600 15px system-ui;color:inherit;border:1px solid #b7c8c1;padding:9px 14px;min-height:44px;border-radius:9px;background:white;cursor:pointer}button[aria-pressed=true],button:hover{color:white;background:var(--green);border-color:var(--green)}button:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid #3188bd;outline-offset:2px}
+section,details{margin:30px 0 10px}section{break-inside:auto}article{display:grid;grid-template-columns:minmax(0,1fr) 135px;align-items:center;gap:16px;border-top:1px solid var(--line);padding:14px 0;break-inside:avoid}article p,footer p,.fine{color:var(--mid);font-size:15px;margin:3px 0}article small{display:inline-block;font-size:11px;color:var(--green);margin-left:9px}article[data-kind="Setup"] small{color:#965007}article[data-kind="Accessory"] small{color:#63588a}article[data-kind="Verified"] select,select[data-state="Pass"]{background:#d8f4e7;color:#125a46}select[data-state="Issue"]{background:#ffebdb!important;color:#862d12!important}select[data-state="Skip"]{background:#eceeec!important;color:#596568!important}article:has(select[data-state="Open"]) select{background:white;color:var(--ink)}
+a{color:#00685b;text-decoration-thickness:1px;text-underline-offset:3px}summary{font-size:18px;font-weight:650;padding:14px 0;cursor:pointer;color:var(--green)}details{border-block:1px solid var(--line);margin:20px 0}canvas{display:block;width:100%;height:clamp(260px,50vh,550px);background-color:#123839;background-image:radial-gradient(#467372 1px,transparent 1px);background-size:22px 22px;border-radius:10px;touch-action:none;user-select:none}.readout{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:10px 0 18px;font-weight:650}footer{border-top:1px solid var(--line);margin-top:30px;padding:20px 0}footer a{display:inline-block;margin:6px 15px 6px 0}code{font-size:.92em;overflow-wrap:anywhere}#counts{font-weight:650}#filters{margin-top:22px}.guide{margin-top:16px}
+@media(max-width:620px){article{grid-template-columns:minmax(0,1fr) 95px;gap:8px}article small{display:block;margin:4px 0}select{padding:7px 4px}article p{font-size:14px}button{padding:8px 12px}main,header>div{padding-inline:5%}}
+@media print{header{background:white;color:black}header p,.kicker{color:var(--mid)}details,nav,#save{display:none}article{padding:7px 0}h2{break-after:avoid}main,header>div{padding:8px}article p{font-size:12px}}
+</style></head>
+<body>
+<header><div>
+<span class="kicker">Omarchy &nbsp; / &nbsp; Linux Surface</span>
+<h1>Surface Pro 4 checklist</h1>
+<p>Touch, tablet mode, power and hardware checks</p>
+<p>Open this file locally in a browser. Your results stay on this device.</p>
+</div></header>
+<main>
+<div class="summary"><strong>Start with your own baseline</strong><p>Save your work and keep the Type Cover handy for login and disk unlock. Confirm a working recovery path before changing kernels.</p></div>
+<p>Start with a short sleep test on battery. Save your work, keep the Type Cover handy and use ordinary suspend. Mark each item as you go. Use Skip for accessories you don’t own.</p>
+<details id="lab"><summary>Try the touch and pen pad</summary>
+<p class="fine">Place several fingers inside the grid, then draw with the pen. The peak counts simultaneous fingers reported by this browser. Gestures intercepted by the desktop can lower the count. Try light and heavy strokes for pressure. Drawing stays in memory and clears when the page reloads.</p>
+<canvas id="pad" aria-label="Touch and stylus test area"></canvas>
+<div class="readout"><output id="values">Fingers 0 · Peak 0 · Pen —</output><button id="clear">Clear</button></div>
+</details>
+<div id="counts" aria-live="polite"></div>
+<nav id="filters" aria-label="Filter tests"></nav>
+<p id="save" class="fine">This browser saves your selections locally when storage is available.</p>
+<div id="list"></div>
+<footer>
+<h2>Limits to keep in mind</h2>
+<p>Linux Surface lists the infrared OV7251 as unsupported. Test the front and rear visible-light cameras separately. Some accessories, such as the pen and fingerprint Type Cover, are optional.</p>
+<p class="guide">See the firmware and servicing references below for model-specific support dates.</p>
+<h2 class="guide">Reference guides</h2>
+<div id="sources"></div>
+</footer>
+</main>
+<script>
+const groups=[
+["Start here",[
+["wake","Test","Sleep and wake","Suspend on battery for 10 minutes. Wake, unlock and retest touch, Type Cover, Wi-Fi, audio and cameras. Repeat three times."],
+["cover","Test","Cover, lid and buttons","Close the cover on battery and verify suspend. Plug in and check again. Omarchy treats external power differently. Test both volume buttons and a short press for the power menu."],
+["drain", "Test", "Battery and charging", "Check that Linux and UPower agree after plugging and unplugging. Compare battery levels before and after one hour asleep, then overnight if wake works."],
+["updates", "Test", "Reliable boot and updates", "Keep a recovery kernel. After restarting, confirm the expected running kernel and touch behavior. Check your updater, if configured."],
+["security", "Test", "Kernel protections", "If using Secure Boot, verify its state and your expected module signature and lockdown settings after restarting."],
+["hibernate", "Setup", "Hibernation · later", "Check swap, resume support and the kernel security policy first. Save your work before attempting to restore a session."]]],
+["Use it as a tablet",[
+["fold", "Test", "Detach, fold and reattach", "Fold the cover back and check whether typing and touchpad input stop. Detach, reattach and confirm both recover."],
+["keyboard","Test","On-screen keyboard","In tablet mode, tap a text field and then the keyboard icon on the right. Check typing and dismissal. Keep a physical keyboard for disk unlock and login."],
+["rotate", "Test", "Automatic rotation and rotation lock", "Rotate the tablet upright in both directions. Check touch and pen alignment at each edge, try landscape lock and reattach the cover."],
+["light", "Setup", "Automatic brightness", "Check manual dimming first. If automatic brightness is configured, test transitions from a dim room to daylight."],
+["multi","Test","Ten-point touch","Use the pad above to check multiple contacts. Try pinch zoom, scrolling, long press and dragging along all four edges. Watch for phantom taps while charging."],
+["pen", "Accessory", "Surface Pen in Xournal++", "Test hover, pressure, palm rejection, eraser and side button in a pen-aware app such as Xournal++."],
+["top","Accessory","Pen shortcut","Try pairing the pen over Bluetooth and mapping its top button to notes or screenshots. Test ordinary writing separately from the shortcut."],
+["keyboard2","Test","Keyboard and precision touchpad","Test typing, modifiers, function row, backlight, two-finger scroll, right click, drag and workspace gestures. Repeat after waking."]]],
+["Calls, media and connectivity",[
+["call","Test","Video call in Chrome","Fully quit and reopen the browser to pick up PipeWire camera support. Use a call preview to check camera choice, microphone level, orientation and lip sync."],
+["hd","Test","Camera quality","The original cameras support 1080p video. Test both at that resolution, including after switching cameras. Check privacy lights, color, focus and orientation. The 8 MP rear camera has autofocus. The front is 5 MP."],
+["audio", "Test", "Stereo speakers and microphones", "Test both speakers at low volume, play back a short voice recording and check mute and volume controls."],
+["headset","Accessory","3.5 mm headset","Plug in a headset with a mic. Verify sound and mic routing, then unplug it and confirm built-in audio returns."],
+["bt", "Test", "Bluetooth 4.0", "Pair headphones or a mouse and check reconnection after sleep. For a headset, try the microphone separately."],
+["wifi2", "Test", "Wi-Fi recovery", "Check reconnection after waking and switching networks. Test both 2.4 GHz and 5 GHz if available."],
+["gpu", "Test", "Display, graphics and cooling", "Play 1080p video for 15 minutes. Watch for dropped frames, flicker when warm, abnormal heat or fan noise."]]],
+["Ports and accessories",[
+["usb","Accessory","Full-size USB 3.0","Try a USB drive or mouse. Read a file, safely eject storage, reconnect and repeat after sleep."],
+["sd","Accessory","microSDXC under the kickstand","Insert a known-good card. Check mounting, reading, safe removal and reinsertion."],
+["dp","Accessory","Mini DisplayPort 1.2","Connect a monitor. Check resolution, scaling, audio, hot-plug and resume. Verify touch stays mapped to the built-in display."],
+["dock","Accessory","Surface Connect dock","If you have a compatible Surface Dock, test charging, Ethernet, external displays, USB and audio together. Disconnect and confirm the laptop recovers."]]],
+["Basic device checks",[
+["screen", "Test", "12.3-inch PixelSense display", "Check the internal display at 2736 × 1824. Try scaling and check readability in both orientations."],
+["tap", "Test", "Basic touch", "Check the IPTS driver, iptsd service and a basic tap in an app before trying multiple contacts."],
+["cameras", "Test", "Front and rear at 720p", "Check the camera list in libcamera and PipeWire. Try both cameras at 720p and check the activity lights."],
+["wifi", "Test", "5 GHz Wi-Fi", "Verify that a 5 GHz network connects, if available."],
+["sensors", "Test", "Sensor readings", "Look for accelerometer, gyro and light sensor readings. Check whether the values respond to movement."],
+["disk", "Test", "Storage and boot", "Verify the desired disk encryption and boot settings locally. Keep a working recovery path."]]]
+]
+const references=[
+['Microsoft specifications','https://support.microsoft.com/en-us/surface/models/surface-pro-4-specs-and-features'],
+['Pen features','https://support.microsoft.com/en-us/surface/accessories/pen/surface-pen-compatibility-and-features'],
+['Type Cover','https://support.microsoft.com/en-us/surface/accessories/cover-keyboard/how-to-use-your-surface-type-cover'],
+['Surface Dock','https://support.microsoft.com/en-us/surface/accessories/surface-dock/identify-your-surface-dock-and-features'],
+['Firmware history','https://support.microsoft.com/en-us/surface/updates/surface-pro-4-update-history'],
+['Servicing dates','https://learn.microsoft.com/en-us/surface/surface-driver-firmware-lifecycle-support'],
+['Linux feature matrix','https://github.com/linux-surface/linux-surface/wiki/Supported-Devices-and-Features'],
+['Camera support','https://github.com/linux-surface/linux-surface/wiki/Camera-Support'],
+['Kernel module signing','https://docs.kernel.org/admin-guide/module-signing.html']]
+const el=id=>document.getElementById(id)
+function add(parent,tag,str){const obj=document.createElement(tag);obj.textContent=str||'';parent.append(obj);return obj}
+for(const [title,url] of references){const link=add(el('sources'),'a',title);link.href=url;link.target='_blank';link.rel='noopener noreferrer'}
+const key='surface-pro4-public-check-v1', opts=['Open','Pass','Issue','Skip']
+let saved={},filter='All'
+function storageFail(){el('save').textContent='Storage unavailable. Results will only last until you reload this page.'}
+try{saved=JSON.parse(localStorage.getItem(key)||'{}')||{}}catch{storageFail()}
+const rows=[]
+for(const [section,items] of groups){
+ const block=add(el('list'),'section');add(block,'h2',section)
+ for(const [id,kind,title,description] of items){
+  const row=add(block,'article');row.dataset.kind=kind
+  const info=add(row,'div');add(info,'strong',title);add(info,'small',kind);add(info,'p',description)
+  const select=add(row,'select');select.setAttribute('aria-label',title)
+  for(const opt of opts)add(select,'option',opt)
+  select.value=opts.includes(saved[id])?saved[id]:'Open'
+  select.onchange=()=>{saved[id]=select.value;try{localStorage.setItem(key,JSON.stringify(saved))}catch{storageFail()}update()}
+  rows.push({row,select,kind})
+ }
+}
+for (const name of ['All','Open','Setup','Accessory','Issue','Pass','Skip']){
+ const btn=add(el('filters'),'button',name);btn.onclick=()=>{filter=name;update()}
+}
+function update(){
+ let n={Open:0,Pass:0,Issue:0,Skip:0},visible=0
+ for(const {row,kind,select} of rows){
+  let v=select.value;select.dataset.state=v;n[v]++
+  const show=filter==='All'||v===filter||kind===filter
+  row.style.display=show?'':'none';if(show)visible++
+ }
+ for(const section of document.querySelectorAll('section'))section.hidden=![...section.querySelectorAll('article')].some(a=>a.style.display!=='none')
+ for(const b of el('filters').children)b.setAttribute('aria-pressed',String(b.textContent===filter))
+ el('counts').textContent=n.Pass+' passed · '+n.Open+' open · '+n.Issue+' flagged · '+n.Skip+' skipped'+(visible?'':' · No items in this view')
+}
+update()
+const pad=el('pad'),ctx=pad.getContext('2d'),points=new Map()
+let peak=0,pressure='—'
+function report(){const count=[...points.values()].filter(p=>p.type==='touch').length;peak=Math.max(peak,count);el('values').textContent='Fingers '+count+' · Peak '+peak+' · Pen '+pressure}
+function resize(){if(!pad.clientWidth)return;const ratio=window.devicePixelRatio||1;pad.width=pad.clientWidth*ratio;pad.height=pad.clientHeight*ratio;ctx.scale(ratio,ratio);ctx.lineCap='round';points.clear();report()}
+new ResizeObserver(resize).observe(pad)
+function draw(e){
+ const rect=pad.getBoundingClientRect(),x=e.clientX-rect.left,y=e.clientY-rect.top
+ const prev=points.get(e.pointerId)||{x:x-.2,y}
+ const pen=e.pointerType==='pen'
+ if(pen)pressure=Math.round(e.pressure*100)+'%'
+ ctx.strokeStyle=pen?'#ffc776':e.pointerType==='touch'?'#90f5cb':'#bee3ff'
+ ctx.lineWidth=pen?1+14*e.pressure:7;ctx.beginPath();ctx.moveTo(prev.x,prev.y);ctx.lineTo(x,y);ctx.stroke()
+ points.set(e.pointerId,{x,y,type:e.pointerType});report()
+}
+pad.onpointerdown=e=>{pad.setPointerCapture(e.pointerId);draw(e)}
+pad.onpointermove=e=>{if(points.has(e.pointerId))draw(e)}
+pad.onpointerup=pad.onpointercancel=pad.onlostpointercapture=e=>{points.delete(e.pointerId);report()}
+pad.oncontextmenu=e=>e.preventDefault()
+el('clear').onclick=()=>{peak=0;pressure='—';resize()}
+</script></body></html>

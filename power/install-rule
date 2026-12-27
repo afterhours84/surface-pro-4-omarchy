@@ -1,0 +1,38 @@
+#!/usr/bin/bash
+# Apply only the validated Surface charger event rule. No firmware or power policy changes.
+set -Eeuo pipefail
+export PATH=/usr/bin LC_ALL=C
+[[ $EUID == 0 && $(cat /sys/class/dmi/id/product_name) == 'Surface Pro 4' ]]
+[[ -r /sys/class/power_supply/ADP1/online && -r /sys/class/power_supply/BAT1/status ]]
+name=81-surface-pro4-ac.rules
+src=$(dirname "$(realpath "$0")")/$name
+dest=/etc/udev/rules.d/$name
+[[ ! -e "$dest" && ! -L "$dest" ]]
+udevadm verify "$src"
+cd /
+install -o root -g root -m644 "$src" "$dest"
+rollback() {
+  echo "Unable to validate the new charger event rule. Rolling back." >&2
+  unlink "$dest"
+  udevadm control --reload
+}
+trap rollback ERR
+udevadm verify "$dest"
+udevadm control --reload
+udevadm trigger --action=change --settle --subsystem-match=power_supply --sysname-match=BAT1
+udevadm settle --timeout=8
+matched=no
+for _ in {1..12}; do
+   ac=$(cat /sys/class/power_supply/ADP1/online)
+   previous=$(udevadm info -q property -p /sys/class/power_supply/BAT1 | sed -n 's/^SURFACE_PRO4_AC_ONLINE=//p')
+   reported=$(busctl --timeout=2s get-property org.freedesktop.UPower /org/freedesktop/UPower/devices/line_power_ADP1 org.freedesktop.UPower.Device Online)
+   if [[ $ac == "$previous" && ( ( $ac == 0 && $reported == 'b false' ) || ( $ac == 1 && $reported == 'b true' ) ) ]]; then
+     matched=yes
+     break
+   fi
+   sleep 0.5
+done
+echo "Adapter online=$ac, udev saved=$previous, UPower=$reported"
+[[ $matched == yes ]]
+trap - ERR
+echo "Installed and verified $dest"

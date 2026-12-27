@@ -1,0 +1,15 @@
+# Surface Pro 4 reports BAT1 changes but can miss the ADP1 notification.
+# Track the adapter's actual online flag across battery events. Never infer
+# the presence of AC from charging, since a full battery may be idle.
+ACTION!="change", GOTO="surface_pro4_ac_end"
+SUBSYSTEM!="power_supply", GOTO="surface_pro4_ac_end"
+KERNEL!="BAT1", GOTO="surface_pro4_ac_end"
+ATTR{[dmi/id]product_name}!="Surface Pro 4", GOTO="surface_pro4_ac_end"
+
+IMPORT{db}="SURFACE_PRO4_AC_ONLINE"
+ATTR{[power_supply/ADP1]online}=="0", ENV{SURFACE_PRO4_AC_ONLINE}!="0", \
+  ENV{SURFACE_PRO4_AC_ONLINE}="0", RUN+="/usr/bin/udevadm trigger --action=change --subsystem-match=power_supply --sysname-match=ADP1"
+ATTR{[power_supply/ADP1]online}=="1", ENV{SURFACE_PRO4_AC_ONLINE}!="1", \
+  ENV{SURFACE_PRO4_AC_ONLINE}="1", RUN+="/usr/bin/udevadm trigger --action=change --subsystem-match=power_supply --sysname-match=ADP1"
+
+LABEL="surface_pro4_ac_end"

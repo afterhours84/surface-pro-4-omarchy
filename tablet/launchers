@@ -1,0 +1,25 @@
+#!/usr/bin/bash
+set -euo pipefail
+dir=$HOME/.local/share/applications
+mkdir -p "$dir"
+surface_launcher() {
+  local action=$1 title=$2 icon=$3 description=$4
+  local path="$dir/surface-tablet-$action.desktop"
+  cat >"$path" <<DESKTOP
+[Desktop Entry]
+Type=Application
+Name=$title
+Comment=$description
+Exec="$HOME/.local/bin/surface-tablet" $action
+Icon=$icon
+Terminal=false
+Categories=Utility;
+Keywords=Surface;Tablet;Touch;Rotation;Keyboard;
+DESKTOP
+  desktop-file-validate "$path"
+}
+surface_launcher tablet 'Surface Tablet Mode' input-tablet 'Show touch controls and follow the accelerometer even with the cover connected'
+surface_launcher landscape 'Surface Landscape' video-display 'Return the built-in display, touch and pen to landscape'
+surface_launcher keyboard 'Surface Keyboard' input-keyboard 'Show or hide the touch keyboard'
+surface_launcher auto 'Surface Auto Mode' view-refresh 'Follow the physical Type Cover and unlock rotation'
+update-desktop-database "$dir"

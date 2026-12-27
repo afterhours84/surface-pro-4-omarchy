@@ -1,0 +1,15 @@
+[Unit]
+Description=Surface Type Cover, touch rotation and keyboard
+PartOf=graphical-session.target
+# UWSM imports the Hyprland socket name before this step finishes.
+After=graphical-session-pre.target wayland-session-waitenv.service
+ConditionEnvironment=HYPRLAND_INSTANCE_SIGNATURE
+
+[Service]
+ExecStart=%h/.local/lib/surface-tablet/surface-tablet --service
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=6
+
+[Install]
+WantedBy=graphical-session.target

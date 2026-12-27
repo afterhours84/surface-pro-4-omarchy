@@ -1,0 +1,15 @@
+#!/usr/bin/bash
+# Fetch and build only the keyboard layout used by the controller. Run as your desktop user.
+set -euo pipefail
+(( EUID != 0 )) || { echo 'Build this as your desktop user.' >&2; exit 1; }
+cd "$(dirname "$(realpath "$0")")"
+revision=a7a1d7fd0af0a0bb0bb5e193eb849078ad9095a6
+if [[ ! -e wvkbd ]]; then
+  git init --quiet wvkbd
+  git -C wvkbd remote add origin https://github.com/jjsullivan5196/wvkbd.git
+  git -C wvkbd fetch --depth=1 origin "$revision"
+  git -C wvkbd checkout --quiet --detach FETCH_HEAD
+fi
+[[ $(git -C wvkbd rev-parse HEAD) == "$revision" && -z $(git -C wvkbd status --porcelain --untracked-files=no) ]] ||
+  { echo 'Expected a clean checkout of the pinned wvkbd revision.' >&2; exit 1; }
+make -C wvkbd LAYOUT=deskintl wvkbd-deskintl

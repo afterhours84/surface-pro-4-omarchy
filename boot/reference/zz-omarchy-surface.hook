@@ -1,0 +1,19 @@
+[Trigger]
+Type = Path
+Operation = Install
+Operation = Upgrade
+Operation = Remove
+Target = usr/lib/modules/*/vmlinuz
+Target = usr/lib/initcpio/*
+Target = usr/lib/firmware/*
+Target = usr/lib/systemd/boot/efi/*
+Target = usr/bin/mkinitcpio
+Target = usr/bin/cryptsetup
+Target = usr/lib/systemd/systemd
+Target = usr/bin/lvm
+
+[Action]
+Description = Building and checking the signed Omarchy Surface boot image
+When = PostTransaction
+Depends = linux-surface
+Exec = /usr/local/sbin/omarchy-surface-boot

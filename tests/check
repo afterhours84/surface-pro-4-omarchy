@@ -1,0 +1,13 @@
+#!/usr/bin/bash
+# Run on a Surface Pro 4 with matching packages in a logged-in Hyprland session.
+set -eu
+cd "$(dirname "$(realpath "$0")")/.."
+for f in power/install-rule tablet/{build-keyboard,install-user,launchers,setup-switch} tools/check-surface boot/reference/omarchy-surface-{boot,update}; do
+  bash -n "$f"
+done
+udevadm verify power/*.rules tablet/*.rules
+python tests/check-unit.py
+systemd-analyze verify --man=no "$PWD"/boot/reference/omarchy-surface-update.{service,timer}
+python power/test-rule.py
+python tablet/test_state.py
+./tools/check-surface

@@ -1,0 +1,107 @@
+#!/usr/bin/bash
+# Reference only. Read ../README.md and adapt all layout and trust checks first.
+# Build the Secure Boot image for this Surface Pro 4 from the installed kernel.
+set -Eeuo pipefail
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/bin LC_ALL=C
+umask 077
+trap 'echo "Surface boot check failed at line $LINENO" >&2' ERR
+[[ $EUID == 0 && ( $# == 0 || ( $# == 1 && $1 == --verify ) ) ]] || exit 2
+cd /
+exec 9>/run/lock/omarchy-surface-boot.lock
+flock -w 180 9
+mountpoint -q /boot
+esp_config=/etc/omarchy-surface/expected-esp
+[[ -s $esp_config && $(stat -c %u "$esp_config") == 0 ]]
+[[ $(findmnt -n -o SOURCE /boot) == "$(cat "$esp_config")" ]]
+dest=/boot/EFI/OmarchySurface
+keys=/etc/surface-secureboot
+original=/boot/EFI/SurfaceLinux
+for loader in shimx64 mmx64; do cmp "$original/$loader.efi" "$dest/$loader.efi"; done
+openssl x509 -in "$keys/MOK.pem" -outform DER | cmp - "$original/MOK.cer"
+kernel=$(pacman -Qql linux-surface | grep -E '^/usr/lib/modules/[^/]+/vmlinuz$')
+[[ -f $kernel ]]
+ver=$(basename "$(dirname "$kernel")")
+[[ $ver == *-surface && $(cat "/usr/lib/modules/$ver/pkgbase") == linux-surface ]]
+sbverify --cert /etc/omarchy-surface/surface.crt "$kernel"
+[[ -n $(modinfo -k "$ver" -F signer ipts) ]]
+modinfo -k "$ver" -F alias ipts | grep -Fi '3e8d0870-271a-4208-8eb5-9acb9402ae04'
+modprobe -S "$ver" --show-depends ipts >/dev/null
+work=$(mktemp -d /var/tmp/omarchy-surface.XXXXXXXX)
+stage=
+cleanup() {
+  if [[ -n $stage ]]; then unlink "$stage"; fi
+  cd /
+  for name in cmdline new.efi signed.efi initrd.img initrd.list drivers; do
+    if [[ -f $work/$name ]]; then unlink "$work/$name"; fi
+  done
+  rmdir "$work"
+}
+trap cleanup EXIT
+cd "$work"
+args=$(limine-entry-tool --get-cmdline linux-surface --no-mutex --no-hooks | tail -n 1)
+read -r -a base_args < /etc/kernel/cmdline || [[ ${#base_args[@]} -gt 0 ]]
+for arg in "${base_args[@]}"; do
+  case $arg in
+    cryptdevice=*|root=*|rootflags=*|rootfstype=*) [[ " $args " == *" $arg "* ]] ;;
+  esac
+done
+[[ " $args " == *' cryptdevice=PARTUUID='* && " $args " == *' root=/dev/mapper/root '* && " $args " == *' rootflags=subvol=@ '* ]]
+for arg in lockdown=integrity module.sig_enforce=1; do
+  if [[ " $args " != *" $arg "* ]]; then args+=" $arg"; fi
+done
+printf '%s\n' "$args" >cmdline
+verify_image() {
+  sbverify --cert "$keys/MOK.pem" "$1"
+  /usr/bin/python -I - "$1" "$kernel" <<'PY'
+from pathlib import Path
+import struct
+import sys
+with open(sys.argv[1], "rb") as f:
+    f.seek(60)
+    f.seek(int.from_bytes(f.read(4), "little"))
+    header = f.read(24)
+    assert header[:4] == b'PE\0\0'
+    f.seek(struct.unpack_from('<H', header, 20)[0], 1)
+    sections = [struct.unpack('<8sIIII16x', f.read(40))
+                for _ in range(struct.unpack_from('<H', header, 6)[0])]
+    data = {}
+    for name, size, addr, raw, offset in sections:
+        name = name.rstrip(b'\0')
+        if name in (b'.linux', b'.initrd', b'.cmdline', b'.sbat'):
+            assert name not in data and 0 < size <= raw
+            f.seek(offset)
+            data[name] = f.read(size)
+            assert len(data[name]) == size
+assert data[b'.linux'] == Path(sys.argv[2]).read_bytes()
+assert data[b'.sbat']
+args = data[b'.cmdline'].rstrip(b'\0').split()
+assert args == Path('cmdline').read_bytes().split()
+for prefix, value in [(b'lockdown=',b'integrity'), (b'module.sig_enforce=',b'1')]:
+    assert [arg for arg in args if arg.startswith(prefix)] == [prefix + value]
+Path('initrd.img').write_bytes(data[b'.initrd'])
+PY
+  lsinitcpio initrd.img >initrd.list
+  grep -q 'hooks/encrypt$' initrd.list
+  grep -q '/cryptsetup$' initrd.list
+  grep -F "/$ver/" initrd.list | grep -E '/(nvme|hid-microsoft)\.ko' >drivers
+  grep -q '/nvme\.ko' drivers
+  grep -q '/hid-microsoft\.ko' drivers
+  echo "Verified $ver, signed image, kernel arguments, encryption and early boot drivers."
+}
+if [[ ${1:-} == --verify ]]; then
+  verify_image "$dest/grubx64.efi"
+  exit 0
+fi
+[[ $(df -Pm /boot | awk 'END {print $4}') -gt 180 ]]
+/usr/bin/mkinitcpio --nopost -k "$ver" --cmdline "$work/cmdline" -U "$work/new.efi"
+sbsign --key "$keys/MOK.key" --cert "$keys/MOK.pem" --output signed.efi new.efi
+verify_image signed.efi
+stage=$(mktemp "$dest/boot.XXXXXXXX")
+cp signed.efi "$stage"
+sync -f /boot
+cmp signed.efi "$stage"
+sbverify --cert "$keys/MOK.pem" "$stage"
+mv -f "$stage" "$dest/grubx64.efi"
+stage=
+sync -f /boot
+echo "Installed signed Surface boot image for $ver."

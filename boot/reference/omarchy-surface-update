@@ -1,0 +1,60 @@
+#!/usr/bin/bash
+# Reference only. Read ../README.md and adapt all layout and trust checks first.
+# Refresh only the Surface feed. Omarchy manages the regular system repositories.
+set -Eeuo pipefail
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/bin LC_ALL=C OMARCHY_PATH=/usr/share/omarchy
+trap 'echo "Surface update stopped at line $LINENO" >&2' ERR
+[[ $EUID == 0 && $# == 0 ]] || exit 2
+cd /
+exec 9>/run/lock/omarchy-surface-update.lock
+flock -n 9
+conf=/etc/omarchy-surface/pacman.conf
+repo=(pacman --config "$conf" --noconfirm)
+[[ $(pacman-conf --config "$conf" --repo-list) == linux-surface ]]
+if [[ -e /var/lib/pacman/db.lck ]] || ! systemd-ac-power; then
+  echo "Package manager busy or running on battery. Deferring until the next check."
+  exit 0
+fi
+mountpoint -q /boot
+esp_config=/etc/omarchy-surface/expected-esp
+[[ -s $esp_config && $(stat -c %u "$esp_config") == 0 ]]
+[[ $(findmnt -n -o SOURCE /boot) == "$(cat "$esp_config")" ]]
+"${repo[@]}" -Sy
+listing=$("${repo[@]}" -Sl linux-surface)
+targets=()
+for pkg in linux-surface iptsd; do
+  localver=$(pacman -Q "$pkg" | awk '{print $2}')
+  newest=$(awk -v name="$pkg" '$2==name {print $3}' <<<"$listing")
+  [[ -n $localver && -n $newest ]]
+  echo "$pkg installed $localver, repository $newest"
+  if (( $(vercmp "$newest" "$localver") > 0 )); then
+    targets+=("linux-surface/$pkg")
+  fi
+done
+if (( ${#targets[@]} == 0 )); then
+  echo "All Surface packages are current."
+  /usr/local/sbin/omarchy-surface-boot --verify
+  exit 0
+fi
+plan=$("${repo[@]}" -Sp --needed --print-format '%n' "${targets[@]}")
+[[ $(printf '%s\n' "${targets[@]#*/}" | sort) == "$(sort <<<"$plan")" ]]
+[[ $(df -Pm /boot | awk 'END {print $4}') -gt 550 ]]
+[[ $(df -Pm / | awk 'END {print $4}') -gt 4096 ]]
+/usr/local/sbin/omarchy-surface-boot --verify
+sbverify --cert /etc/surface-secureboot/MOK.pem /boot/EFI/SurfaceLinux/grubx64.efi
+"${repo[@]}" -Sw --needed "${targets[@]}"
+if ! systemd-ac-power; then
+  echo "Power disconnected. Keeping the download for the next check."
+  exit 0
+fi
+snapshot=$(snapper -c root create -c number -d "Before Surface update (${targets[*]})" -p)
+[[ $snapshot =~ ^[0-9]+$ ]]
+echo "Created root snapshot $snapshot."
+"${repo[@]}" -S --needed "${targets[@]}"
+# Post-transaction hook errors may not propagate through pacman. Check the actual ESP.
+if ! /usr/local/sbin/omarchy-surface-boot --verify; then
+  /usr/local/sbin/omarchy-surface-boot
+  /usr/local/sbin/omarchy-surface-boot --verify
+fi
+pacman -Q linux-surface iptsd
+echo "Surface update complete. Restart when convenient to use the updated software."

@@ -1,0 +1,2 @@
+# Give the local seat access only to the Surface Type Cover's tablet switch.
+SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_SWITCH}=="1", ATTRS{name}=="Microsoft Surface Type Cover Tablet Mode Switch", ATTRS{id/vendor}=="045e", ATTRS{id/product}=="09c0", ATTRS{capabilities/sw}=="2", ATTRS{capabilities/key}=="0", TAG+="uaccess"

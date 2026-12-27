@@ -1,0 +1,53 @@
+#!/usr/bin/bash
+# Read-only summary. Deliberately omit device serials, EFI entries and user paths.
+set -u
+export LC_ALL=C
+field() { printf '%-25s %s\n' "$1" "${2:-unavailable}"; }
+value() { if [[ -r $1 ]]; then cat "$1"; else echo unavailable; fi; }
+prop() {
+  busctl --system --timeout=3s get-property org.freedesktop.UPower "$1" "$2" "$3" 2>/dev/null |
+    awk '{print $2}'
+}
+model=$(value /sys/class/dmi/id/product_name)
+field 'Machine' "$model"
+field 'Kernel' "$(uname -r)"
+for pkg in omarchy hyprland linux-surface iptsd libcamera pipewire-libcamera; do
+  field "$pkg" "$(pacman -Q "$pkg" 2>/dev/null | awk '{print $2}')"
+done
+field 'Secure Boot' "$(mokutil --sb-state 2>/dev/null | head -1)"
+field 'Kernel lockdown' "$(value /sys/kernel/security/lockdown)"
+field 'Module sig_enforce' "$(value /sys/module/module/parameters/sig_enforce)"
+printf '\n'
+ac=$(value /sys/class/power_supply/ADP1/online)
+field 'Kernel ADP1 (1=plugged)' "$ac"
+field 'Kernel BAT1' "$(value /sys/class/power_supply/BAT1/status)"
+up=$(prop /org/freedesktop/UPower/devices/line_power_ADP1 org.freedesktop.UPower.Device Online)
+field 'UPower ADP1 online' "$up"
+field 'UPower on battery' "$(prop /org/freedesktop/UPower org.freedesktop.UPower OnBattery)"
+case "$ac/$up" in
+  0/true|1/false) echo "Adapter mismatch. Wait a few seconds and check again. If it persists, see power/README.md." ;;
+  1/true|0/false) echo "Adapter readings agree." ;;
+  *) echo "Could not compare ADP1 with UPower. Check the power supply names on your model." ;;
+esac
+printf '\n'
+field 'IPTS module' "$(modinfo -F name ipts 2>/dev/null)"
+field 'iptsd service' "$(systemctl is-active 'iptsd@*.service' 2>/dev/null | head -1)"
+field 'Tablet service' "$(systemctl --user is-active surface-tablet.service 2>/dev/null)"
+field 'Accelerometer' "$(grep -shx accel_3d /sys/bus/iio/devices/iio:device*/name | head -1)"
+switch="absent or cover detached"
+for ev in /sys/class/input/event*; do
+  [[ $(value "$ev/device/name") == 'Microsoft Surface Type Cover Tablet Mode Switch' ]] || continue
+  [[ $(value "$ev/device/capabilities/sw") == 2 && $(value "$ev/device/capabilities/key") == 0 ]] || continue
+  switch="$(value "$ev/device/id/vendor"):$(value "$ev/device/id/product")"
+  if [[ -r /dev/input/${ev##*/} ]]; then switch+=" readable"; else switch+=" no seat access"; fi
+  break
+done
+field 'Type Cover switch' "$switch"
+if [[ -n ${HYPRLAND_INSTANCE_SIGNATURE:-} ]]; then
+  field 'eDP-1 active' "$(hyprctl -j monitors 2>/dev/null | jq 'any(.[]; .name == "eDP-1")' 2>/dev/null)"
+  field 'IPTS touch devices' "$(hyprctl -j devices 2>/dev/null | jq '[.touch[].name|select(test("^iptsd?-"))] | length' 2>/dev/null)"
+  field 'Touchpad natural scroll' "$(hyprctl -j getoption input:touchpad:natural_scroll 2>/dev/null | jq .bool 2>/dev/null)"
+fi
+if [[ $model != 'Surface Pro 4' ]]; then
+  echo 'This project targets Surface Pro 4. Check your own hardware before adapting anything.'
+fi

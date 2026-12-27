@@ -1,0 +1,497 @@
+#!/usr/bin/python
+"""Surface Pro 4 Type Cover, screen rotation and on-screen keyboard for Hyprland."""
+
+import ctypes
+import fcntl
+import json
+import os
+import re
+import signal
+import socket
+import subprocess
+import sys
+import threading
+from pathlib import Path
+
+RUNTIME = Path(os.environ["XDG_RUNTIME_DIR"])
+CONTROL = RUNTIME / "surface-tablet.sock"
+STATUS = RUNTIME / "surface-tablet.json"
+ROOT = Path(__file__).resolve().parent
+SWITCH = "Microsoft Surface Type Cover Tablet Mode Switch"
+PANEL = "eDP-1"
+TRANSFORM = {"normal": 0, "left-up": 1, "bottom-up": 2, "right-up": 3}
+ACTIONS = ("auto", "tablet", "landscape", "keyboard", "lock", "status")
+
+
+def client(action):
+    if action not in ACTIONS:
+        sys.exit("Usage: surface-tablet [" + "|".join(ACTIONS) + "]")
+    if action == "status":
+        print(
+            STATUS.read_text().strip() if STATUS.exists() else "Service is not running"
+        )
+        return
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sock:
+        try:
+            sock.sendto(action.encode(), str(CONTROL))
+        except OSError:
+            sys.exit(
+                "Surface tablet service unavailable. Run systemctl --user restart surface-tablet"
+            )
+
+
+if __name__ == "__main__" and sys.argv[1:] != ["--service"]:
+    client(sys.argv[1] if len(sys.argv) > 1 else "status")
+    sys.exit()
+
+# Load the layer-shell shim before GTK. The non-focusable panel leaves input in the app.
+ctypes.CDLL("libgtk4-layer-shell.so.0", mode=ctypes.RTLD_GLOBAL)
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Gdk", "4.0")
+gi.require_version("Gtk4LayerShell", "1.0")
+gi.require_version("GLibUnix", "2.0")
+from gi.repository import Gdk, Gio, GLib, GLibUnix, Gtk
+from gi.repository import Gtk4LayerShell as Layer
+
+
+def read(path):
+    try:
+        return path.read_text().strip()
+    except OSError:
+        return ""
+
+
+def orientation_for(x, y, z):
+    # Hold the last direction near the diagonal or while lying flat.
+    if not 6.5**2 < x * x + y * y + z * z < 13**2 or max(abs(x), abs(y)) < 4.5:
+        return None
+    if abs(x) > abs(y) + 1.35:
+        return "left-up" if x > 0 else "right-up"
+    if abs(y) > abs(x) + 1.35:
+        return "normal" if y < 0 else "bottom-up"
+    return None
+
+
+def cover_state():
+    # Restrict access to the dedicated SW_TABLET_MODE node. Never read key events.
+    connected = False
+    for node in Path("/sys/class/input").glob("event*"):
+        device = node / "device"
+        name = read(device / "name")
+        if "Surface Type Cover" not in name:
+            continue
+        connected = True
+        if (
+            name != SWITCH
+            or read(device / "capabilities/sw") != "2"
+            or read(device / "capabilities/key") != "0"
+        ):
+            continue
+        try:
+            with open("/dev/input/" + node.name, "rb", buffering=0) as f:
+                switches = fcntl.ioctl(f.fileno(), 0x8008451B, bytes(8))  # EVIOCGSW(8)
+                return "folded" if switches[0] & 2 else "typing"
+        except OSError:
+            return "unreadable"
+    return "attached" if connected else "detached"
+
+
+def hypr(*args):
+    result = subprocess.run(
+        ["hyprctl", *args], capture_output=True, text=True, timeout=3, check=True
+    )
+    if args[0] == "eval" and result.stdout.strip() != "ok":
+        raise RuntimeError(result.stdout.strip())
+    return result.stdout
+
+
+def panel_config(t):
+    monitors = json.loads(hypr("-j", "monitors"))
+    panel = next((m for m in monitors if m["name"] == PANEL), None)
+    if not panel:
+        return None
+    # Do not rewrite persistent Omarchy monitor settings or rotate an external display.
+    if len(monitors) > 1:
+        t = 0
+    config = []
+    if panel["transform"] != t:
+        position = f"{int(panel['x'])}x{int(panel['y'])}"
+        config.append(
+            f'hl.monitor({{output="{PANEL}", mode="preferred", position="{position}", '
+            f"scale={float(panel['scale'])}, transform={t}}})"
+        )
+    devices = json.loads(hypr("-j", "devices"))
+    for dev in devices["touch"] + devices["tablets"]:
+        name = dev["name"]
+        if re.fullmatch(r"iptsd?-[-a-z0-9:.]+", name):
+            config.append(
+                f'hl.device({{name="{name}", output="{PANEL}", transform={t}}})'
+            )
+    if config:
+        hypr("eval", "\n".join(config))
+    return t
+
+
+class Controller:
+    def __init__(self):
+        self.loop = GLib.MainLoop()
+        self.cover = None
+        self.override = None
+        self.locked = False
+        self.tablet = False
+        self.keyboard = None
+        self.current = None
+        self.claimed = False
+        self.orientation = "undefined"
+        self.pending = {}
+        self.path = None
+        self.stop_sampling = None
+        self.panel = Gtk.Window()
+        Layer.init_for_window(self.panel)
+        Layer.set_namespace(self.panel, "surface-tablet")
+        Layer.set_layer(self.panel, Layer.Layer.OVERLAY)
+        Layer.set_keyboard_mode(self.panel, Layer.KeyboardMode.NONE)
+        Layer.set_anchor(self.panel, Layer.Edge.RIGHT, True)
+        Layer.set_margin(self.panel, Layer.Edge.RIGHT, 5)
+        self.panel.set_decorated(False)
+        self.panel.set_focusable(False)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        self.panel.set_child(box)
+        self.panel.add_css_class("surface-tools")
+        css = Gtk.CssProvider()
+        css.load_from_string("""
+        window.surface-tools {background:rgba(23,30,41,0.94); border:1px solid #697787; border-radius:15px; padding:4px;}
+        .surface-tools button {border:0; background:#283346; color:#e7effa; box-shadow:none; padding:0; min-width:44px; min-height:44px; border-radius:11px;}
+        .surface-tools button.selected {background:#9ddbc8; color:#142831;}
+        .surface-tools button:active {background:#4b7085;}
+        """)
+        Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), css, 800)
+        self.keys = self.button(
+            box, "input-keyboard-symbolic", "Show or hide keyboard", "keyboard"
+        )
+        self.lock = self.button(
+            box, "rotation-allowed-symbolic", "Lock to landscape", "lock"
+        )
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+        CONTROL.unlink(missing_ok=True)
+        self.sock.bind(str(CONTROL))
+        GLib.io_add_watch(
+            self.sock.fileno(), GLib.PRIORITY_DEFAULT, GLib.IO_IN, self.message
+        )
+        self.events = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.events.connect(
+            str(
+                RUNTIME
+                / "hypr"
+                / os.environ["HYPRLAND_INSTANCE_SIGNATURE"]
+                / ".socket2.sock"
+            )
+        )
+        GLib.io_add_watch(
+            self.events.fileno(),
+            GLib.PRIORITY_DEFAULT,
+            GLib.IO_IN | GLib.IO_HUP,
+            self.hypr_event,
+        )
+        self.hotplug = Gio.File.new_for_path("/dev/input").monitor_directory(
+            Gio.FileMonitorFlags.NONE, None
+        )
+        self.hotplug.connect("changed", lambda *_: self.later("plug", 250, self.rescan))
+        self.rescan()
+        GLib.timeout_add_seconds(8, self.health)
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            GLibUnix.signal_add(GLib.PRIORITY_DEFAULT, sig, self.loop.quit)
+
+    def button(self, box, icon, helptext, action):
+        button = Gtk.Button.new_from_icon_name(icon)
+        button.set_tooltip_text(helptext)
+        button.set_focusable(False)
+        button.connect("clicked", lambda *_: self.action(action))
+        box.append(button)
+        return button
+
+    def later(self, key, ms, fn):
+        if key in self.pending:
+            GLib.source_remove(self.pending.pop(key))
+
+        def run():
+            self.pending.pop(key, None)
+            fn()
+            return False
+
+        self.pending[key] = GLib.timeout_add(ms, run)
+
+    def rescan(self):
+        if self.path:
+            GLib.source_remove(self.watch)
+            self.path.close()
+            self.path = None
+        state = cover_state()
+        if state in ("typing", "folded"):
+            for node in Path("/sys/class/input").glob("event*"):
+                dev = node / "device"
+                if (
+                    read(dev / "name") == SWITCH
+                    and read(dev / "capabilities/sw") == "2"
+                    and read(dev / "capabilities/key") == "0"
+                ):
+                    try:
+                        # The GLib watch owns this handle until unplug or rescan.
+                        self.path = open("/dev/input/" + node.name, "rb", buffering=0)  # noqa: SIM115
+                        self.watch = GLib.io_add_watch(
+                            self.path.fileno(),
+                            GLib.PRIORITY_DEFAULT,
+                            GLib.IO_IN | GLib.IO_ERR | GLib.IO_HUP,
+                            self.fold_event,
+                        )
+                    except OSError:
+                        self.path = None
+                    break
+        self.set_cover(state)
+
+    def fold_event(self, fd, condition):
+        try:
+            if condition & (GLib.IO_HUP | GLib.IO_ERR) or not os.read(fd, 4096):
+                raise OSError()
+        except OSError:
+            self.path.close()
+            self.path = None
+            self.later("plug", 300, self.rescan)
+            return False
+        self.later("fold", 180, lambda: self.set_cover(cover_state()))
+        return True
+
+    def set_cover(self, state):
+        if self.cover == state:
+            return
+        print("Type Cover:", state, flush=True)
+        self.cover = state
+        self.override = None
+        self.locked = False
+        self.refresh()
+
+    def health(self):
+        # Recover from missed hotplug events or an ACL restored after login/resume.
+        state = cover_state()
+        if state != self.cover or (not self.path and state in ("typing", "folded")):
+            self.rescan()
+        return True
+
+    def sensor(self, enable):
+        if enable == self.claimed:
+            return
+        self.claimed = enable
+        if self.stop_sampling:
+            self.stop_sampling.set()
+            self.stop_sampling = None
+        self.orientation = "undefined"
+        if enable:
+            self.stop_sampling = threading.Event()
+            threading.Thread(
+                target=self.poll_accel, args=(self.stop_sampling,), daemon=True
+            ).start()
+
+    def poll_accel(self, stop):
+        previous = None
+        sent = None
+        while not stop.is_set():
+            device = next(
+                (
+                    p
+                    for p in Path("/sys/bus/iio/devices").glob("iio:device*")
+                    if read(p / "name") == "accel_3d"
+                ),
+                None,
+            )
+            if device is None:
+                stop.wait(3)
+                continue
+            try:
+                scale = float(read(device / "in_accel_scale"))
+                x, y, z = (
+                    float(read(device / f"in_accel_{axis}_raw")) * scale
+                    for axis in "xyz"
+                )
+                result = orientation_for(x, y, z)
+            except (ValueError, OSError):
+                result = None
+            # Two consistent readings are needed to change direction.
+            if result and result == previous and result != sent:
+                GLib.idle_add(self.receive, stop, result)
+                sent = result
+            previous = result
+            stop.wait(0.35)
+
+    def receive(self, stop, result):
+        if stop is self.stop_sampling and not stop.is_set():
+            self.orientation = result
+            self.apply()
+        return False
+
+    def hypr_event(self, fd, condition):
+        data = self.events.recv(65536)
+        if not data:
+            self.loop.quit()
+            return False
+        if any(
+            key in data
+            for key in (b"configreloaded>>", b"monitoradded", b"monitorremoved")
+        ):
+            self.later("reload", 400, self.refresh)
+        return True
+
+    def refresh(self):
+        self.tablet = self.override == "tablet" or self.cover in ("folded", "detached")
+        if not self.tablet and self.keyboard:
+            self.hide_keys()
+        self.sensor(self.tablet and not self.locked)
+        self.apply()
+
+    def apply(self):
+        t = (
+            TRANSFORM.get(self.orientation, self.current or 0)
+            if self.tablet and not self.locked
+            else 0
+        )
+        try:
+            result = panel_config(t)
+            if result != self.current:
+                print("Display transform:", result, flush=True)
+            self.current = result
+        except (OSError, subprocess.SubprocessError, ValueError, RuntimeError) as e:
+            print("Display:", e, flush=True)
+            self.later("retry", 1500, self.apply)
+        self.update()
+
+    def update(self):
+        if self.locked:
+            self.lock.add_css_class("selected")
+            self.lock.set_icon_name("rotation-locked-symbolic")
+            self.lock.set_tooltip_text("Resume automatic rotation")
+        else:
+            self.lock.remove_css_class("selected")
+            self.lock.set_icon_name("rotation-allowed-symbolic")
+            self.lock.set_tooltip_text("Lock to landscape")
+        if self.keyboard:
+            self.keys.add_css_class("selected")
+        else:
+            self.keys.remove_css_class("selected")
+        self.lock.set_visible(self.tablet)
+        show = (self.tablet or self.keyboard is not None) and self.current is not None
+        if show:
+            monitor = next(
+                (
+                    m
+                    for m in Gdk.Display.get_default().get_monitors()
+                    if m.get_connector() == PANEL
+                ),
+                None,
+            )
+            if monitor and Layer.get_monitor(self.panel) != monitor:
+                Layer.set_monitor(self.panel, monitor)
+        self.panel.set_visible(show)
+        data = {
+            "cover": self.cover,
+            "tablet": self.tablet,
+            "landscape_lock": self.locked,
+            "accelerometer": self.claimed,
+            "orientation": self.orientation,
+            "transform": self.current,
+            "keyboard": self.keyboard is not None,
+        }
+        tmp = STATUS.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, indent=2))
+        tmp.replace(STATUS)
+
+    def hide_keys(self):
+        if self.keyboard:
+            proc = self.keyboard
+            self.keyboard = None
+            if proc.poll() is None:
+                proc.terminate()
+
+    def keys_exit(self, proc):
+        if proc is not self.keyboard:
+            return False
+        if proc.poll() is None:
+            return True
+        self.keyboard = None
+        self.update()
+        return False
+
+    def action(self, name):
+        if name == "keyboard":
+            if self.keyboard:
+                self.hide_keys()
+            else:
+                self.keyboard = subprocess.Popen(
+                    [
+                        str(ROOT / "wvkbd-deskintl"),
+                        "-L",
+                        "274",
+                        "-H",
+                        "318",
+                        "--fn",
+                        "Sans 16",
+                        "-R",
+                        "7",
+                        "--no-popup",
+                        "--bg",
+                        "151c26",
+                        "--fg",
+                        "354152",
+                        "--fg-sp",
+                        "233242",
+                        "--press",
+                        "558b81",
+                        "--press-sp",
+                        "558b81",
+                    ],
+                    stdout=subprocess.DEVNULL,
+                )
+                GLib.timeout_add(400, self.keys_exit, self.keyboard)
+            self.update()
+            return
+        if name == "tablet":
+            self.override = "tablet"
+            self.locked = False
+        elif name == "landscape":
+            self.override = None
+            self.locked = self.cover in ("folded", "detached")
+        elif name == "lock":
+            self.locked = not self.locked
+        elif name == "auto":
+            self.override = None
+            self.locked = False
+        else:
+            return
+        self.refresh()
+
+    def message(self, *args):
+        self.action(self.sock.recv(64).decode("ascii", "ignore"))
+        return True
+
+    def run(self):
+        try:
+            self.loop.run()
+        finally:
+            self.hide_keys()
+            self.sensor(False)
+            if self.current:
+                try:
+                    panel_config(0)
+                except (
+                    OSError,
+                    subprocess.SubprocessError,
+                    ValueError,
+                    RuntimeError,
+                ) as error:
+                    print("Could not restore landscape", error, file=sys.stderr)
+            CONTROL.unlink(missing_ok=True)
+            STATUS.unlink(missing_ok=True)
+
+
+if __name__ == "__main__":
+    Controller().run()
