@@ -57,3 +57,9 @@ Reports from other hardware are welcome. Include the model, kernel, desktop vers
 - [Omarchy](https://github.com/omacom/omarchy) and [Hyprland](https://github.com/hyprwm/Hyprland) provide the desktop.
 - [Surface Pro 4 AC status report](https://github.com/jakeday/linux-surface/issues/223) and [Omarchy power indicator discussion](https://github.com/omacom/omarchy/issues/12005) cover related symptoms. This project's workaround targets the missing adapter event on the tested Pro 4.
 - For other convertible devices, see [omarchy-autorotate](https://github.com/nyo16/omarchy-autorotate) and [omarchy-tablet-mode](https://github.com/andreiyurik/omarchy-tablet-mode).
+
+## License
+
+The original fixes, scripts and documentation in this repository are available under the [MIT License](LICENSE). You can use, modify and share them, including commercially. Keep the copyright and permission notices in copies or substantial portions of the work.
+
+Upstream projects such as Linux Surface, iptsd and wvkbd retain their own licenses.
